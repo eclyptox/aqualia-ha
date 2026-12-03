@@ -88,8 +88,10 @@ completo del odómetro como consumo nuevo al volver la lectura real. No "simplif
 ### Normalización del retraso de lecturas
 
 Aqualia entrega lecturas con 2-3 días de retraso y a veces agrupadas (una lectura que cubre 3 días).
-`reading_gap_days` mide ese hueco y `daily_normalized` divide por él. `avg_daily_30d` aplica la misma
-corrección por lectura. Cualquier métrica diaria nueva debe normalizar igual.
+`reading_gap_days` mide ese hueco y `daily_normalized` divide por él. Cualquier métrica diaria nueva
+debe normalizar igual. `avg_daily_30d` pondera por días cubiertos (litros totales / días) y devuelve `None`, no `0`, si no
+hay lecturas en la ventana; `ratio_vs_avg` también. `daily_history` reparte cada lectura agrupada entre
+sus días y los marca `estimated`.
 
 ### Opciones: `entry.options` gana, `entry.data` es el respaldo
 
@@ -121,6 +123,30 @@ que el campo `name` en inglés de cada descripción queda como respaldo si falta
 un sensor hay que añadir su clave a `strings.json`, `translations/en.json` y `translations/es.json`;
 los tres se mantienen sincronizados y `strings.json`/`en.json` van en inglés.
 
+### Estadística con fecha real (`statistics.py`)
+
+Además del sensor `total_increasing`, cada actualización añade a una estadística externa
+(`aqualia:<entry_id>_water`, en litros) una fila por día a la medianoche **local** del día consumido,
+usando `ConsumptionParser.daily_totals()`. Solo se **añaden** días posteriores al último importado
+(la suma continúa desde él) y el día en curso espera a estar completo. La primera vez, o si el hueco
+supera la ventana de sondeo, se pide un año de lecturas (`MAX_DAYS_BACK`). Un fallo se registra y
+nunca tumba la actualización. `recorder` va en `after_dependencies` y se importa de forma perezosa;
+`async_remove_entry` borra la estadística. Los metadatos usan `mean_type`/`unit_class` si existen
+(HA ≥ 2025) y `has_mean` si no.
+
+### Tarjetas de Lovelace (`frontend/aqualia-card.js`)
+
+La integración sirve su propio JS (`CARD_URL`, `?v=VERSION` para romper la caché) y lo carga con
+`add_extra_js_url` una sola vez por arranque de HA (flag en `hass.data`: aiohttp no admite registrar la
+misma ruta dos veces y la entrada se recarga en cada cambio de opciones). Un fallo ahí se registra y
+no tumba los sensores. `const.VERSION` debe ir igual que `manifest.json` (hay test).
+
+Las tarjetas encuentran las entidades por `hass.entities` (plataforma `aqualia` + `translation_key` del
+dispositivo), no por `entity_id`: **renombrar una `translation_key` rompe las tarjetas**. Leen la serie
+de `daily_history` (atributo del sensor acumulado) e `invoice_history` (atributo de la última factura);
+ambos van en `_unrecorded_attributes` para no inflar el recorder. JS sin build ni imports externos.
+Para verlas sin HA: un HTML con `hass` simulado (`states`, `entities`, `locale`) y Playwright.
+
 ## Convenciones de testing
 
 Home Assistant **no** es una dependencia de test. `tests/conftest.py` llama a
@@ -147,10 +173,22 @@ ese patrón para lógica nueva del coordinator.
 Base: `https://oficinavirtualapi.aqualia.es/ofcvirtual`. Requiere cabeceras `Application-Id: 1`,
 `Country: 34` y `Origin`/`Referer` de `oficinavirtual.aqualia.es`; sin ellas rechaza las peticiones.
 
-El token JWT se asume válido 8 h con margen de renovación de 5 min. Ante un `401` el cliente limpia
-el token, vuelve a loguear y reintenta **una** vez (patrón `_request_*` devuelve `None` en 401 →
-el método público reintenta). El login tiene backoff de 5/15/60 s en errores de red, pero
-`AqualiaAuthError` (401/403) se propaga inmediatamente sin reintentos.
+**El login va cifrado** (desde 11/2026 la API rechaza credenciales en claro): `User`, `Password` y una
+clave AES aleatoria (`SessionKey`) se cifran con RSA-OAEP/SHA-256 usando `pkEnc` de
+`https://oficinavirtual.aqualia.es/config/config.json`, y la respuesta `{"Payload"}` se descifra con
+AES-GCM (IV = 12 primeros bytes). `ResponseCode "99980"` = credenciales incorrectas. Solo el login va
+cifrado; consumo, contratos y facturas siguen en claro con `Bearer`. Protocolo completo en `DOCS.md`.
+
+El token JWT se asume válido 8 h (o `TokenExpirationDate` si es menor) con margen de renovación de
+5 min. Ante un `401` el cliente limpia el token, vuelve a loguear y reintenta **una** vez (patrón
+`_request_*` devuelve `None` en 401 → el método público reintenta). El login hace hasta 3 intentos
+con esperas de 5 y 15 s en errores de red, pero `AqualiaAuthError` (401/403/99980) se propaga
+inmediatamente.
+
+**429 en el login:** Aqualia limita los logins por cuenta, y los reintentos de arranque de HA (cada
+1-2 min) mantenían el bloqueo indefinidamente. Un 429 lanza `AqualiaRateLimitError` sin reintentos y
+abre una pausa de 30 min (o `Retry-After`) en `_LOGIN_COOLDOWN_UNTIL`, a nivel de **módulo** y por
+NIF, porque HA crea un `AqualiaClient` nuevo en cada reintento. No la muevas a la instancia.
 
 Campos de las lecturas: `DateTimeConsumptionCurve`, `ConsumptionValue` (litros del intervalo),
 `ReadingIndex` (odómetro acumulado).

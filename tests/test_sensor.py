@@ -398,3 +398,31 @@ class TestInvoiceSensorDescriptions:
         desc = next(d for d in INVOICE_SENSORS if d.key == "latest_invoice_amount")
         from aqualia.sensor import SensorDeviceClass
         assert desc.device_class == SensorDeviceClass.MONETARY
+
+
+class TestHistoryAttributes:
+    def test_cumulative_exposes_daily_history(self):
+        history = [{"date": "2026-11-30", "liters": 120.0}]
+        coord = _make_coordinator({"reading_index": 1.0, "daily_history": history})
+        sensor = AqualiaCumulativeSensor(coord, _make_entry())
+        type(sensor).coordinator = PropertyMock(return_value=coord)
+        assert sensor.extra_state_attributes["daily_history"] == history
+
+    def test_latest_invoice_exposes_invoice_history(self):
+        data = {**_invoice_data(), "invoice_history": [{"period": "Mar-Abr / 2026"}]}
+        sensor = _make_invoice_sensor("latest_invoice_amount", data)
+        assert sensor.extra_state_attributes["invoice_history"] == [
+            {"period": "Mar-Abr / 2026"}
+        ]
+
+    def test_history_kept_out_of_recorder(self):
+        for cls in (AqualiaSensor, AqualiaCumulativeSensor):
+            assert {"daily_history", "invoice_history"} <= cls._unrecorded_attributes
+
+
+class TestCumulativeName:
+    def test_does_not_override_translated_name(self):
+        # `_attr_name = None` would name the entity after the device and hide
+        # the "total_consumption" translation.
+        assert "_attr_name" not in vars(AqualiaCumulativeSensor)
+        assert AqualiaCumulativeSensor._attr_translation_key == "total_consumption"

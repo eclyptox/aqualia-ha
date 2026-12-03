@@ -120,9 +120,74 @@ class ConfigEntryAuthFailed(Exception):
 
 PERCENTAGE = "%"
 
+REDACTED = "**REDACTED**"
+
+
+def async_redact_data(data, to_redact):
+    """Mirror of homeassistant.components.diagnostics.async_redact_data."""
+    if isinstance(data, list):
+        return [async_redact_data(item, to_redact) for item in data]
+    if not isinstance(data, dict):
+        return data
+    return {
+        key: REDACTED
+        if key in to_redact and value is not None
+        else async_redact_data(value, to_redact)
+        for key, value in data.items()
+    }
+
+
+class StaticPathConfig:
+    def __init__(self, url_path, path, cache_headers=True):
+        self.url_path = url_path
+        self.path = path
+        self.cache_headers = cache_headers
+
+
+def add_extra_js_url(hass, url, es5=False):
+    hass.extra_js_urls = [*getattr(hass, "extra_js_urls", []), url]
+
 
 class UnitOfVolume:
     LITERS = "L"
+
+
+class StatisticMeanType:
+    NONE = 0
+
+
+class VolumeConverter:
+    UNIT_CLASS = "volume"
+
+
+class FakeRecorder:
+    """Stands in for the recorder instance and its statistics store."""
+
+    def __init__(self):
+        self.last: dict = {}
+        self.added: list = []
+        self.cleared: list = []
+
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
+
+    def async_clear_statistics(self, ids):
+        self.cleared.extend(ids)
+
+
+RECORDER = FakeRecorder()
+
+
+def get_instance(hass):
+    return RECORDER
+
+
+def get_last_statistics(hass, number, statistic_id, convert_units, types):
+    return RECORDER.last
+
+
+def async_add_external_statistics(hass, metadata, statistics):
+    RECORDER.added.append((metadata, list(statistics)))
 
 
 def _install():
@@ -139,6 +204,26 @@ def _install():
 
     class DataUpdateCoordinator(Generic[_T]):
         pass
+
+    diag_mod = _mod("homeassistant.components.diagnostics")
+    diag_mod.async_redact_data = async_redact_data
+
+    http_mod = _mod("homeassistant.components.http")
+    http_mod.StaticPathConfig = StaticPathConfig
+
+    frontend_mod = _mod("homeassistant.components.frontend")
+    frontend_mod.add_extra_js_url = add_extra_js_url
+
+    recorder_mod = _mod("homeassistant.components.recorder")
+    recorder_mod.get_instance = get_instance
+    models_mod = _mod("homeassistant.components.recorder.models")
+    models_mod.StatisticMeanType = StatisticMeanType
+    stats_mod = _mod("homeassistant.components.recorder.statistics")
+    stats_mod.get_last_statistics = get_last_statistics
+    stats_mod.async_add_external_statistics = async_add_external_statistics
+    _mod("homeassistant.util")
+    conv_mod = _mod("homeassistant.util.unit_conversion")
+    conv_mod.VolumeConverter = VolumeConverter
 
     coord_mod = _mod("homeassistant.helpers.update_coordinator")
     coord_mod.CoordinatorEntity = CoordinatorEntity
@@ -167,7 +252,7 @@ def _install():
     entity_platform_mod = _mod("homeassistant.helpers.entity_platform")
     entity_platform_mod.AddEntitiesCallback = object
 
-    for name in ["homeassistant", "homeassistant.helpers"]:
+    for name in ["homeassistant", "homeassistant.helpers", "homeassistant.components"]:
         if name not in sys.modules:
             _mod(name)
 

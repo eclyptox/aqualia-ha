@@ -1,6 +1,7 @@
 """Tests for AqualiaDataUpdateCoordinator logic."""
 
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
@@ -286,6 +287,8 @@ class TestAsyncUpdateData:
         coord._cached_invoice_data = {"latest_invoice_amount": 42.0}
         coord._should_fetch_invoices.return_value = should_fetch_invoices
         coord._refresh_invoice_cache = AsyncMock()
+        coord._update_statistics = AsyncMock()
+        coord._fetch_metrics = partial(AqualiaDataUpdateCoordinator._fetch_metrics, coord)
 
         async def _executor(func):
             if fetch_error is not None:
@@ -351,3 +354,24 @@ class TestAsyncUpdateData:
         coord = self._coord(should_fetch_invoices=True)
         await AqualiaDataUpdateCoordinator._async_update_data(coord)
         coord._refresh_invoice_cache.assert_awaited_once_with(150.0)
+
+
+class TestStatisticsHook:
+    @pytest.mark.asyncio
+    async def test_update_passes_readings_to_statistics(self):
+        coord = TestAsyncUpdateData()._coord(
+            fetch_result={"avg_daily_30d": 150.0, "readings": [{"x": 1}]}
+        )
+        await AqualiaDataUpdateCoordinator._async_update_data(coord)
+        coord._update_statistics.assert_awaited_once()
+        assert coord._update_statistics.await_args.args[0] == [{"x": 1}]
+
+    @pytest.mark.asyncio
+    async def test_statistics_failure_is_swallowed(self):
+        from unittest.mock import patch
+
+        coord = MagicMock()
+        with patch(
+            "aqualia.coordinator.async_update_statistics", side_effect=RuntimeError("db")
+        ):
+            await AqualiaDataUpdateCoordinator._update_statistics(coord, [], UTC)

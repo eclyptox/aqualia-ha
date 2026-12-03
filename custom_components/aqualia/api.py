@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import time
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -479,6 +479,8 @@ class ConsumptionParser:
     actually running in UTC.
     """
 
+    HISTORY_DAYS = 60
+
     _DATE = "DateTimeConsumptionCurve"
     _VALUE = "ConsumptionValue"
     _INDEX = "ReadingIndex"
@@ -518,6 +520,7 @@ class ConsumptionParser:
                 "avg_daily_30d": None,
                 "ratio_vs_avg": None,
                 "days_since_reading": None,
+                "daily_history": [],
             }
 
         return {
@@ -531,6 +534,7 @@ class ConsumptionParser:
             "avg_daily_30d": self._avg_daily_30d(),
             "ratio_vs_avg": self._ratio_vs_avg(),
             "days_since_reading": self._days_since_reading(),
+            "daily_history": self._daily_history(),
         }
 
     def _last_value(self) -> float:
@@ -572,25 +576,68 @@ class ConsumptionParser:
             if date >= month_start
         )
 
-    def _avg_daily_30d(self) -> float:
-        thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
-        values: list[float] = []
-        for index, date in enumerate(self._dates):
-            if date < thirty_days_ago:
-                continue
-            value = _to_float(self.readings[index].get(self._VALUE))
-            if index > 0:
-                gap = max(1, (date - self._dates[index - 1]).days)
-            else:
-                gap = 1
-            values.append(value / gap)
-        return sum(values) / len(values) if values else 0.0
+    def _gap_days(self, index: int) -> int:
+        """Days covered by reading ``index`` (1 for the first one we have)."""
+        if index == 0:
+            return 1
+        return max(1, (self._dates[index] - self._dates[index - 1]).days)
 
-    def _ratio_vs_avg(self) -> float:
+    def _avg_daily_30d(self) -> float | None:
+        """Litres per day over the last 30 days, weighted by the days covered.
+
+        A batched reading (300 L over 3 days) weighs three days, not one:
+        averaging per-reading rates would let a single 1-day reading count as
+        much as a 3-day one.  None when no reading falls inside the window.
+        """
+        thirty_days_ago = datetime.now(UTC) - timedelta(days=30)
+        liters = 0.0
+        days = 0
+        for index, date_ in enumerate(self._dates):
+            if date_ < thirty_days_ago:
+                continue
+            liters += _to_float(self.readings[index].get(self._VALUE))
+            days += self._gap_days(index)
+        return liters / days if days else None
+
+    def _ratio_vs_avg(self) -> float | None:
         average = self._avg_daily_30d()
-        if average <= 0:
-            return 0.0
+        if not average or average <= 0:
+            return None
         return (self._daily_normalized() / average) * 100
+
+    def daily_totals(self) -> dict[date, tuple[float, bool]]:
+        """Litres per local day for every reading: ``{day: (litres, estimated)}``.
+
+        Batched readings are spread evenly over the days they cover (the same
+        normalisation as ``daily_normalized``) and those days are flagged
+        estimated.  A reading is filed under its own local day, like
+        ``today_consumption``.
+        """
+        totals: dict[date, float] = {}
+        estimated: set[date] = set()
+        for index, (date_, reading) in enumerate(zip(self._dates, self.readings)):
+            gap = self._gap_days(index)
+            share = _to_float(reading.get(self._VALUE)) / gap
+            day = date_.astimezone(self.tz).date()
+            for offset in range(gap):
+                covered = day - timedelta(days=offset)
+                totals[covered] = totals.get(covered, 0.0) + share
+                if gap > 1:
+                    estimated.add(covered)
+        return {day: (totals[day], day in estimated) for day in sorted(totals)}
+
+    def _daily_history(self) -> list[dict[str, Any]]:
+        """``daily_totals`` for the last ``HISTORY_DAYS`` days, as a chart series."""
+        cutoff = datetime.now(self.tz).date() - timedelta(days=self.HISTORY_DAYS)
+        history: list[dict[str, Any]] = []
+        for day, (liters, is_estimated) in self.daily_totals().items():
+            if day <= cutoff:
+                continue
+            point: dict[str, Any] = {"date": day.isoformat(), "liters": round(liters, 1)}
+            if is_estimated:
+                point["estimated"] = True
+            history.append(point)
+        return history
 
     def _days_since_reading(self) -> int:
         return max(0, (datetime.now(UTC) - self._last_reading_date()).days)
@@ -611,6 +658,7 @@ class InvoiceParser:
     """
 
     _TYPICAL_BILLING_DAYS = 61  # Aqualia bills every ~2 months
+    HISTORY_SIZE = 12  # two years of bimonthly invoices
 
     def __init__(
         self,
@@ -634,6 +682,7 @@ class InvoiceParser:
                 "pending_invoice_amount": None,
                 "avg_invoice_amount": None,
                 "water_price_per_m3": None,
+                "invoice_history": [],
             }
 
         latest = self.documents[0]
@@ -655,7 +704,26 @@ class InvoiceParser:
             "pending_invoice_amount": pending,
             "avg_invoice_amount": round(avg_amount, 2) if avg_amount is not None else None,
             "water_price_per_m3": self._water_price(avg_amount),
+            "invoice_history": self._history(),
         }
+
+    def _history(self) -> list[dict[str, Any]]:
+        """The last ``HISTORY_SIZE`` invoices, newest first, JSON-friendly."""
+        history: list[dict[str, Any]] = []
+        for doc in self.documents[: self.HISTORY_SIZE]:
+            issue = _parse_datetime(doc.get("IssueDate"))
+            due = _parse_datetime(doc.get("DueDate"))
+            history.append(
+                {
+                    "period": doc.get("Period"),
+                    "issue_date": issue.date().isoformat() if issue else None,
+                    "due_date": due.date().isoformat() if due else None,
+                    "amount": _to_float(doc.get("TotalAmount"), None),
+                    "pending": _to_float(doc.get("PendingAmount"), None),
+                    "status": doc.get("Status"),
+                }
+            )
+        return history
 
     def _water_price(self, avg_amount: float | None) -> float | None:
         if not avg_amount or not self.avg_daily_liters or self.avg_daily_liters <= 0:
