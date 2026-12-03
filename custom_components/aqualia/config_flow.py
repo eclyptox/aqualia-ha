@@ -12,7 +12,7 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
 
-from .api import AqualiaApiError, AqualiaAuthError, AqualiaClient
+from .api import AqualiaApiError, AqualiaAuthError, AqualiaClient, AqualiaRateLimitError
 from .const import (
     CONF_CAC_CODE,
     CONF_CONTRACT_CODE,
@@ -33,24 +33,6 @@ from .const import (
     MIN_DAYS_BACK,
     MIN_POLL_INTERVAL_MINUTES,
 )
-
-_ADVANCED_SCHEMA = {
-    vol.Optional(
-        CONF_POLL_INTERVAL_MINUTES,
-        default=DEFAULT_POLL_INTERVAL_MINUTES,
-    ): vol.All(
-        vol.Coerce(int),
-        vol.Range(min=MIN_POLL_INTERVAL_MINUTES, max=MAX_POLL_INTERVAL_MINUTES),
-    ),
-    vol.Optional(
-        CONF_DAYS_BACK,
-        default=DEFAULT_DAYS_BACK,
-    ): vol.All(
-        vol.Coerce(int),
-        vol.Range(min=MIN_DAYS_BACK, max=MAX_DAYS_BACK),
-    ),
-}
-
 
 class AqualiaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Two-step config flow: credentials → contract selection."""
@@ -83,6 +65,8 @@ class AqualiaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 contracts = await self.hass.async_add_executor_job(client.get_contracts)
             except AqualiaAuthError:
                 errors["base"] = "invalid_auth"
+            except AqualiaRateLimitError:
+                errors["base"] = "rate_limited"
             except AqualiaApiError:
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
@@ -148,6 +132,8 @@ class AqualiaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await _validate_input(self.hass, data)
             except AqualiaAuthError:
                 errors["base"] = "invalid_auth"
+            except AqualiaRateLimitError:
+                errors["base"] = "rate_limited"
             except AqualiaApiError:
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001
@@ -202,6 +188,8 @@ class AqualiaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await _validate_input(self.hass, data)
             except AqualiaAuthError:
                 errors["base"] = "invalid_auth"
+            except AqualiaRateLimitError:
+                errors["base"] = "rate_limited"
             except AqualiaApiError:
                 errors["base"] = "cannot_connect"
             except Exception:  # noqa: BLE001

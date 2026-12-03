@@ -14,6 +14,7 @@ def _hass() -> MagicMock:
     hass.config_entries.async_forward_entry_setups = AsyncMock()
     hass.config_entries.async_unload_platforms = AsyncMock(return_value=True)
     hass.config_entries.async_reload = AsyncMock()
+    hass.http.async_register_static_paths = AsyncMock()
 
     async def _executor(func, *args):
         return func(*args)
@@ -105,3 +106,49 @@ class TestReloadEntry:
         hass, entry = _hass(), _entry()
         await async_reload_entry(hass, entry)
         hass.config_entries.async_reload.assert_awaited_once_with("abc")
+
+
+class TestCardRegistration:
+    @pytest.mark.asyncio
+    async def test_registers_static_path_and_js_once(self):
+        from aqualia.const import CARD_URL, VERSION
+
+        hass = _hass()
+        coordinator = MagicMock()
+        coordinator.async_config_entry_first_refresh = AsyncMock()
+        with patch("aqualia.AqualiaClient"), patch(
+            "aqualia.AqualiaDataUpdateCoordinator", return_value=coordinator
+        ):
+            await async_setup_entry(hass, _entry())
+            await async_setup_entry(hass, _entry())
+
+        hass.http.async_register_static_paths.assert_awaited_once()
+        (config,) = hass.http.async_register_static_paths.await_args.args[0]
+        assert config.url_path == CARD_URL
+        assert config.path.endswith("frontend/aqualia-card.js")
+        assert hass.extra_js_urls == [f"{CARD_URL}?v={VERSION}"]
+
+    @pytest.mark.asyncio
+    async def test_card_failure_does_not_break_setup(self):
+        hass = _hass()
+        hass.http.async_register_static_paths = AsyncMock(side_effect=RuntimeError("x"))
+        coordinator = MagicMock()
+        coordinator.async_config_entry_first_refresh = AsyncMock()
+        with patch("aqualia.AqualiaClient"), patch(
+            "aqualia.AqualiaDataUpdateCoordinator", return_value=coordinator
+        ):
+            assert await async_setup_entry(hass, _entry()) is True
+
+    def test_card_file_ships_with_integration(self):
+        from aqualia import _CARD_FILE
+
+        assert _CARD_FILE.is_file()
+
+    def test_version_matches_manifest(self):
+        import json
+        from pathlib import Path
+
+        from aqualia.const import VERSION
+
+        manifest = Path(__file__).parents[1] / "custom_components/aqualia/manifest.json"
+        assert json.loads(manifest.read_text())["version"] == VERSION

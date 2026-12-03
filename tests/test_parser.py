@@ -176,11 +176,23 @@ class TestAvgDaily30d:
         metrics = ConsumptionParser(gapped_readings).parse()
         assert metrics["avg_daily_30d"] == pytest.approx(100.0)
 
-    def test_zero_readings_in_window_returns_zero(self):
+    def test_zero_readings_in_window_returns_none(self):
+        # No data is not the same as 0 L/day: report unknown, not zero.
         now = datetime.now(UTC)
         readings = [make_reading(now - timedelta(days=40), 100.0, 1100.0)]
         metrics = ConsumptionParser(readings).parse()
-        assert metrics["avg_daily_30d"] == pytest.approx(0.0)
+        assert metrics["avg_daily_30d"] is None
+
+    def test_weighted_by_days_covered(self):
+        # 100 L in one day, then 600 L over 3 days: 700 L / 4 days = 175,
+        # not the per-reading mean (100 + 200) / 2 = 150.
+        now = datetime.now(UTC)
+        readings = [
+            make_reading(now - timedelta(days=5), 100.0, 1100.0),
+            make_reading(now - timedelta(days=2), 600.0, 1700.0),
+        ]
+        metrics = ConsumptionParser(readings).parse()
+        assert metrics["avg_daily_30d"] == pytest.approx(175.0)
 
 
 # ── ratio_vs_avg ─────────────────────────────────────────────────────────────
@@ -206,11 +218,62 @@ class TestRatioVsAvg:
         # ratio = 200/120 * 100 ≈ 166.7
         assert metrics["ratio_vs_avg"] == pytest.approx(200 / 120 * 100, rel=0.01)
 
-    def test_zero_avg_returns_zero(self):
+    def test_no_avg_returns_none(self):
         now = datetime.now(UTC)
         readings = [make_reading(now - timedelta(days=40), 100.0, 1100.0)]
         metrics = ConsumptionParser(readings).parse()
-        assert metrics["ratio_vs_avg"] == pytest.approx(0.0)
+        assert metrics["ratio_vs_avg"] is None
+
+
+# ── daily_history ────────────────────────────────────────────────────────────
+
+class TestDailyHistory:
+    def test_one_point_per_day(self, recent_readings):
+        history = ConsumptionParser(recent_readings).parse()["daily_history"]
+        assert len(history) == 5
+        assert all(point["liters"] == pytest.approx(100.0) for point in history)
+        assert not any(point.get("estimated") for point in history)
+        dates = [point["date"] for point in history]
+        assert dates == sorted(dates)
+
+    def test_batched_reading_spread_and_flagged(self, gapped_readings):
+        history = ConsumptionParser(gapped_readings).parse()["daily_history"]
+        # 300 L over 3 days → three estimated days of 100 L each.
+        estimated = [p for p in history if p.get("estimated")]
+        assert len(estimated) == 3
+        assert all(p["liters"] == pytest.approx(100.0) for p in estimated)
+        assert sum(p["liters"] for p in history) == pytest.approx(500.0)
+
+    def test_drops_days_older_than_window(self):
+        now = datetime.now(UTC)
+        readings = [
+            make_reading(now - timedelta(days=ConsumptionParser.HISTORY_DAYS + 5), 50.0, 1000.0),
+            make_reading(now - timedelta(days=1), 80.0, 1080.0),
+        ]
+        history = ConsumptionParser(readings).parse()["daily_history"]
+        assert all(
+            datetime.fromisoformat(p["date"]).date()
+            > (now - timedelta(days=ConsumptionParser.HISTORY_DAYS + 1)).date()
+            for p in history
+        )
+
+    def test_uses_local_day(self):
+        from zoneinfo import ZoneInfo
+
+        madrid = ZoneInfo("Europe/Madrid")
+        # 23:30 UTC on day D is 00:30 local on D+1.
+        reading_at = (datetime.now(UTC) - timedelta(days=2)).replace(
+            hour=23, minute=30, second=0, microsecond=0
+        )
+        history = ConsumptionParser(
+            [make_reading(reading_at, 42.0, 1000.0)], tz=madrid
+        ).parse()["daily_history"]
+        assert history == [
+            {"date": reading_at.astimezone(madrid).date().isoformat(), "liters": 42.0}
+        ]
+
+    def test_empty(self, empty_readings):
+        assert ConsumptionParser(empty_readings).parse()["daily_history"] == []
 
 
 # ── days_since_reading ───────────────────────────────────────────────────────

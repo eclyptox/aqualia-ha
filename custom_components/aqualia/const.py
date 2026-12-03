@@ -3,6 +3,9 @@
 from datetime import timedelta
 
 DOMAIN = "aqualia"
+# Keep in step with manifest.json: it busts the browser cache of the cards.
+VERSION = "0.3.0"
+CARD_URL = f"/{DOMAIN}/aqualia-card.js"
 
 CONF_NIF = "nif"
 CONF_CAC_CODE = "cac_code"

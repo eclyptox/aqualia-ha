@@ -88,8 +88,10 @@ completo del odómetro como consumo nuevo al volver la lectura real. No "simplif
 ### Normalización del retraso de lecturas
 
 Aqualia entrega lecturas con 2-3 días de retraso y a veces agrupadas (una lectura que cubre 3 días).
-`reading_gap_days` mide ese hueco y `daily_normalized` divide por él. `avg_daily_30d` aplica la misma
-corrección por lectura. Cualquier métrica diaria nueva debe normalizar igual.
+`reading_gap_days` mide ese hueco y `daily_normalized` divide por él. Cualquier métrica diaria nueva
+debe normalizar igual. `avg_daily_30d` pondera por días cubiertos (litros totales / días) y devuelve `None`, no `0`, si no
+hay lecturas en la ventana; `ratio_vs_avg` también. `daily_history` reparte cada lectura agrupada entre
+sus días y los marca `estimated`.
 
 ### Opciones: `entry.options` gana, `entry.data` es el respaldo
 
@@ -120,6 +122,19 @@ traducción. HA resuelve por este orden: `_attr_name` → traducción → `entit
 que el campo `name` en inglés de cada descripción queda como respaldo si falta una clave. Al añadir
 un sensor hay que añadir su clave a `strings.json`, `translations/en.json` y `translations/es.json`;
 los tres se mantienen sincronizados y `strings.json`/`en.json` van en inglés.
+
+### Tarjetas de Lovelace (`frontend/aqualia-card.js`)
+
+La integración sirve su propio JS (`CARD_URL`, `?v=VERSION` para romper la caché) y lo carga con
+`add_extra_js_url` una sola vez por arranque de HA (flag en `hass.data`: aiohttp no admite registrar la
+misma ruta dos veces y la entrada se recarga en cada cambio de opciones). Un fallo ahí se registra y
+no tumba los sensores. `const.VERSION` debe ir igual que `manifest.json` (hay test).
+
+Las tarjetas encuentran las entidades por `hass.entities` (plataforma `aqualia` + `translation_key` del
+dispositivo), no por `entity_id`: **renombrar una `translation_key` rompe las tarjetas**. Leen la serie
+de `daily_history` (atributo del sensor acumulado) e `invoice_history` (atributo de la última factura);
+ambos van en `_unrecorded_attributes` para no inflar el recorder. JS sin build ni imports externos.
+Para verlas sin HA: un HTML con `hass` simulado (`states`, `entities`, `locale`) y Playwright.
 
 ## Convenciones de testing
 

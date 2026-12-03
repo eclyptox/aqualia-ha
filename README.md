@@ -1,8 +1,8 @@
 # Aqualia para Home Assistant
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?logo=homeassistantcommunitystore&logoColor=white)](https://github.com/hacs/integration)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-blue?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/tests-244%20passed-brightgreen?logo=pytest&logoColor=white)](tests/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.7%2B-blue?logo=homeassistant&logoColor=white)](https://www.home-assistant.io/)
+[![Tests](https://img.shields.io/badge/tests-263%20passed-brightgreen?logo=pytest&logoColor=white)](tests/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Integración personalizada para Home Assistant que consulta el consumo de agua de Aqualia y crea sensores nativos, incluyendo consumo acumulado, datos de facturación y precio estimado del agua compatibles con el **Energy Dashboard**.
@@ -73,8 +73,8 @@ La integración crea estas entidades bajo el dispositivo **Aqualia Water Meter**
 | Consumido hoy | L | Suma de lecturas fechadas hoy (0 si Aqualia aún no las envió) | Sin lecturas >7 días |
 | Consumido este mes | L | Suma de lecturas del mes actual | Sin lecturas >7 días |
 | Consumo diario estimado | L/d | Última lectura dividida entre los días del gap | Sin lecturas >7 días |
-| Media 30 días | L/d | Promedio móvil de los últimos 30 días | Sin datos iniciales |
-| Ratio frente a media | % | Consumo estimado vs media | Sin lecturas >7 días |
+| Media 30 días | L/d | Litros de los últimos 30 días entre los días que cubren las lecturas (una lectura agrupada de 3 días pesa 3 días). `unknown` si no hay lecturas en ese plazo | Sin datos iniciales |
+| Ratio frente a media | % | Consumo estimado vs media (`unknown` mientras no hay media) | Sin lecturas >7 días |
 | Días desde última lectura | d | Días sin lectura nueva de Aqualia | Sin datos iniciales |
 | Gap de lectura | d | Días que cubre la última lectura | Sin datos iniciales |
 | Fecha de última lectura | timestamp | Fecha/hora de la última lectura | Sin datos iniciales |
@@ -89,7 +89,7 @@ La integración crea estas entidades bajo el dispositivo **Aqualia Water Meter**
 
 | Sensor | Unidad | Descripción |
 | --- | --- | --- |
-| Última factura | EUR | Importe de la última factura. Atributos: `period` ("Ene-Feb / 2026"), `status` ("Pagado") |
+| Última factura | EUR | Importe de la última factura. Atributos: `latest_invoice_period` ("Ene-Feb / 2026"), `latest_invoice_status` ("Pagado") e `invoice_history` (últimas 12 facturas) |
 | Vencimiento factura | timestamp | Fecha de vencimiento de la última factura (útil para automatizaciones de aviso de cobro) |
 | Importe pendiente | EUR | Suma de importes sin pagar. 0 € si todo está al día |
 | Media de facturas | EUR | Importe medio de las facturas disponibles (referencia bimestral) |
@@ -100,6 +100,58 @@ La integración crea estas entidades bajo el dispositivo **Aqualia Water Meter**
 > período. Es la cifra correcta para el Energy Dashboard porque refleja lo que pagas realmente por cada
 > m³ de media. Se actualiza cada 12 horas. En la primera carga puede tardar unos segundos si la integración
 > necesita resolver el identificador de contrato completo.
+
+## Tarjetas
+
+La integración trae tres tarjetas para los dashboards. Se cargan solas al instalarla: no hay que añadir
+ningún recurso ni instalar nada más en HACS. Tras actualizar, recarga el navegador (Ctrl+F5) si no
+aparecen.
+
+![Tarjetas de Aqualia en tema claro](docs/img/cards-light.png)
+
+| Tarjeta | Qué muestra |
+| --- | --- |
+| `custom:aqualia-card` | Depósito animado con tu consumo frente a la media de 30 días (azul en la media, turquesa por debajo, ámbar y rojo por encima), indicadores del mes, media, contador y precio, gráfica de los últimos 30 días (las lecturas agrupadas salen rayadas y los picos en naranja) y la última factura |
+| `custom:aqualia-compact-card` | Una fila: depósito, litros/día, comparación con tu media y tendencia de 14 días. Pensada para la vista de secciones y el móvil |
+| `custom:aqualia-invoice-card` | Última factura, cuenta atrás hasta el vencimiento, estado del pago e histórico de importes |
+
+Añádelas desde **Editar dashboard → Añadir tarjeta** (aparecen como *Aqualia*) o en YAML:
+
+```yaml
+type: custom:aqualia-card
+# Todo es opcional:
+device_id: 0123456789abcdef   # si tienes varios contratos; si no, usa el primero
+title: Agua de casa
+show_tiles: true
+show_chart: true
+show_invoice: true
+chart_days: 30                 # 7-60
+```
+
+```yaml
+type: custom:aqualia-compact-card
+spark_days: 14                 # 7-30
+```
+
+```yaml
+type: custom:aqualia-invoice-card
+```
+
+Las tarjetas encuentran los sensores por el dispositivo, así que funcionan aunque hayas renombrado los
+`entity_id`. Toca cualquier cifra para abrir su historial. Se adaptan al tema claro u oscuro y al idioma
+de tu perfil (español o inglés). El editor visual necesita Home Assistant 2024.12 o posterior; en
+versiones anteriores se configuran en YAML.
+
+<details>
+<summary>Tema oscuro</summary>
+
+![Tarjetas de Aqualia en tema oscuro](docs/img/cards-dark.png)
+
+</details>
+
+Los datos de la gráfica salen del atributo `daily_history` del sensor *Consumo total* (litros por día
+de los últimos 60 días; los días repartidos de una lectura agrupada llevan `estimated: true`). Ese
+atributo y `invoice_history` no se guardan en la base de datos del recorder.
 
 ## Energy Dashboard
 
@@ -158,6 +210,9 @@ automation:
 > **Nota:** La detección se hace cada 12 horas (intervalo de refresco de facturas). No se genera notificación en el primer arranque, solo cuando se detecta un cambio real de período.
 
 ## Solución de problemas
+
+**Para abrir una incidencia**, adjunta los diagnósticos: **Ajustes → Dispositivos y servicios → Aqualia →
+⋮ → Descargar diagnósticos**. El NIF, la contraseña y los códigos del contrato salen ocultos.
 
 **Todos los sensores en `unavailable`.** Mira el estado de la integración en **Ajustes → Dispositivos y
 servicios → Aqualia**. Si pone *"Reintentando la configuración"*, el motivo aparece al pasar el ratón:

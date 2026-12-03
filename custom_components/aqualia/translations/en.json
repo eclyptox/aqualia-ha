@@ -33,7 +33,8 @@
     "error": {
       "cannot_connect": "Could not connect to Aqualia.",
       "invalid_auth": "Invalid credentials or contract details.",
-      "unknown": "Unexpected error."
+      "unknown": "Unexpected error.",
+      "rate_limited": "Aqualia is rate-limiting logins for this account. Wait about 30 minutes and try again."
     },
     "abort": {
       "already_configured": "This contract is already configured.",

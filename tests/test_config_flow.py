@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from aqualia.api import AqualiaApiError, AqualiaAuthError
+from aqualia.api import AqualiaApiError, AqualiaAuthError, AqualiaRateLimitError
 from aqualia.config_flow import AqualiaConfigFlow, AqualiaOptionsFlow
 from aqualia.const import (
     CONF_CAC_CODE,
@@ -98,6 +98,7 @@ class TestStepUser:
         [
             (AqualiaAuthError("bad"), "invalid_auth"),
             (AqualiaApiError("down"), "cannot_connect"),
+            (AqualiaRateLimitError("429"), "rate_limited"),
             (RuntimeError("boom"), "unknown"),
         ],
     )

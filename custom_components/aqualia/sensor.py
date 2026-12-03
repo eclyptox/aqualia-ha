@@ -24,6 +24,10 @@ from .coordinator import AqualiaDataUpdateCoordinator
 # Readings older than this are considered stale → derived sensors go unavailable
 _STALE_DAYS = 7
 
+# Chart series for the dashboard card.  Kept out of the recorder: they are
+# rebuilt on every update and would otherwise bloat the states table.
+_HISTORY_ATTRS = frozenset({"daily_history", "invoice_history"})
+
 
 @dataclass(frozen=True)
 class AqualiaSensorDescription:
@@ -161,7 +165,11 @@ INVOICE_SENSORS: tuple[AqualiaSensorDescription, ...] = (
         icon="mdi:receipt",
         value_fn=lambda v: round(v, 2) if v is not None else None,
         requires_data=True,
-        extra_attrs_keys=("latest_invoice_period", "latest_invoice_status"),
+        extra_attrs_keys=(
+            "latest_invoice_period",
+            "latest_invoice_status",
+            "invoice_history",
+        ),
     ),
     AqualiaSensorDescription(
         key="latest_invoice_due_date",
@@ -210,7 +218,9 @@ def _device_info(entry: ConfigEntry) -> dict:
     return {
         "identifiers": {(DOMAIN, entry.entry_id)},
         "manufacturer": "Aqualia",
+        "model": "Contador de agua",
         "name": "Aqualia Water Meter",
+        "configuration_url": "https://oficinavirtual.aqualia.es/",
     }
 
 
@@ -238,6 +248,7 @@ class AqualiaSensor(
     """Aqualia metric sensor."""
 
     entity_description: AqualiaSensorDescription
+    _unrecorded_attributes = _HISTORY_ATTRS
 
     def __init__(
         self,
@@ -328,7 +339,9 @@ class AqualiaCumulativeSensor(
     _attr_icon = "mdi:water-plus"
     _attr_has_entity_name = True
     _attr_translation_key = "total_consumption"
-    _attr_name = None
+    # No _attr_name, not even None: None makes HA name the entity after the
+    # device ("Aqualia Water Meter") and the translation is never used.
+    _unrecorded_attributes = _HISTORY_ATTRS
 
     def __init__(
         self,
@@ -367,4 +380,7 @@ class AqualiaCumulativeSensor(
             attrs["last_update_success"] = self.coordinator.last_success_time.isoformat()
         if self.coordinator.last_error:
             attrs["api_error"] = self.coordinator.last_error
+        history = self.coordinator.data.get("daily_history")
+        if history:
+            attrs["daily_history"] = history
         return attrs

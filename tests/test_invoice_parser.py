@@ -201,3 +201,38 @@ class TestSorting:
         ]
         result = InvoiceParser(docs).parse()
         assert result["latest_invoice_amount"] == pytest.approx(50.0)
+
+
+class TestInvoiceHistory:
+    def test_empty(self):
+        assert InvoiceParser([]).parse()["invoice_history"] == []
+
+    def test_newest_first_with_plain_dates(self):
+        history = InvoiceParser(list(reversed(REAL_DOCS))).parse()["invoice_history"]
+        assert len(history) == len(REAL_DOCS)
+        assert history[0] == {
+            "period": "Mar-Abr / 2026",
+            "issue_date": "2026-04-22",
+            "due_date": "2026-06-23",
+            "amount": 52.77,
+            "pending": 0.0,
+            "status": "Pagado",
+        }
+        issues = [h["issue_date"] for h in history]
+        assert issues == sorted(issues, reverse=True)
+
+    def test_capped(self):
+        docs = [
+            _doc(issue_date=f"20{20 + i // 6}-{(i % 6) * 2 + 1:02d}-15T00:00:00")
+            for i in range(20)
+        ]
+        history = InvoiceParser(docs).parse()["invoice_history"]
+        assert len(history) == InvoiceParser.HISTORY_SIZE
+
+    def test_null_fields_survive(self):
+        doc = _doc()
+        doc.update(TotalAmount=None, DueDate=None, IssueDate="not-a-date")
+        (entry,) = InvoiceParser([doc]).parse()["invoice_history"]
+        assert entry["amount"] is None
+        assert entry["due_date"] is None
+        assert entry["issue_date"] is None
