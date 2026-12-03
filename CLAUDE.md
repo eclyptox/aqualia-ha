@@ -123,6 +123,17 @@ que el campo `name` en inglés de cada descripción queda como respaldo si falta
 un sensor hay que añadir su clave a `strings.json`, `translations/en.json` y `translations/es.json`;
 los tres se mantienen sincronizados y `strings.json`/`en.json` van en inglés.
 
+### Estadística con fecha real (`statistics.py`)
+
+Además del sensor `total_increasing`, cada actualización añade a una estadística externa
+(`aqualia:<entry_id>_water`, en litros) una fila por día a la medianoche **local** del día consumido,
+usando `ConsumptionParser.daily_totals()`. Solo se **añaden** días posteriores al último importado
+(la suma continúa desde él) y el día en curso espera a estar completo. La primera vez, o si el hueco
+supera la ventana de sondeo, se pide un año de lecturas (`MAX_DAYS_BACK`). Un fallo se registra y
+nunca tumba la actualización. `recorder` va en `after_dependencies` y se importa de forma perezosa;
+`async_remove_entry` borra la estadística. Los metadatos usan `mean_type`/`unit_class` si existen
+(HA ≥ 2025) y `has_mean` si no.
+
 ### Tarjetas de Lovelace (`frontend/aqualia-card.js`)
 
 La integración sirve su propio JS (`CARD_URL`, `?v=VERSION` para romper la caché) y lo carga con

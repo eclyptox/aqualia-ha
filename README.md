@@ -157,12 +157,26 @@ atributo y `invoice_history` no se guardan en la base de datos del recorder.
 
 ### Consumo de agua
 
-El sensor **Consumo total** (índice del contador) tiene `device_class: water` y `state_class: total_increasing`. Para añadirlo:
+Aqualia publica las lecturas con 2-3 días de retraso. Un sensor solo puede registrar el consumo cuando
+llega, así que el agua del lunes acabaría apuntada el miércoles. Por eso la integración crea además una
+**estadística con la fecha real** de cada día, como hacen las integraciones de compañías eléctricas de
+Home Assistant:
 
 1. Ve a **Ajustes → Dashboards → Energía**.
-2. En la sección **Agua** añade el sensor `sensor.aqualia_water_meter_total_consumption`.
+2. En la sección **Agua** añade **«Aqualia <contrato> · consumo de agua»** (es una estadística, no
+   una entidad: aparece en la misma lista).
 
-Los atributos del sensor incluyen `days_since_reading`, `data_delayed` y `last_update_success` para saber si el valor está actualizado. Los sensores permanecen disponibles aunque la API falle temporalmente, usando el último valor conocido.
+La primera vez importa hasta un año de histórico. Después añade cada día cuando Aqualia lo publica; el
+día en curso espera a estar completo. Los días de una lectura agrupada se reparten a partes iguales.
+
+> **No añadas también el sensor *Consumo total*:** el agua se contaría dos veces. Si ya lo tenías en
+> el panel, cámbialo por la estadística (las estadísticas antiguas del sensor siguen ahí y no se
+> pierden).
+
+El sensor **Consumo total** (índice del contador, `device_class: water`, `state_class: total_increasing`)
+sigue existiendo para automatizaciones y gráficas. Sus atributos incluyen `days_since_reading`,
+`data_delayed` y `last_update_success` para saber si el valor está actualizado, y se mantiene
+disponible aunque la API falle temporalmente, con el último valor conocido.
 
 ### Coste del agua (opcional)
 

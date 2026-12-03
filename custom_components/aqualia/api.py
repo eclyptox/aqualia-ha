@@ -605,12 +605,13 @@ class ConsumptionParser:
             return None
         return (self._daily_normalized() / average) * 100
 
-    def _daily_history(self) -> list[dict[str, Any]]:
-        """Per-day litres for the last ``HISTORY_DAYS`` local days.
+    def daily_totals(self) -> dict[date, tuple[float, bool]]:
+        """Litres per local day for every reading: ``{day: (litres, estimated)}``.
 
         Batched readings are spread evenly over the days they cover (the same
         normalisation as ``daily_normalized``) and those days are flagged
-        ``estimated`` so a chart can tell them apart from real daily reads.
+        estimated.  A reading is filed under its own local day, like
+        ``today_consumption``.
         """
         totals: dict[date, float] = {}
         estimated: set[date] = set()
@@ -623,13 +624,17 @@ class ConsumptionParser:
                 totals[covered] = totals.get(covered, 0.0) + share
                 if gap > 1:
                     estimated.add(covered)
+        return {day: (totals[day], day in estimated) for day in sorted(totals)}
+
+    def _daily_history(self) -> list[dict[str, Any]]:
+        """``daily_totals`` for the last ``HISTORY_DAYS`` days, as a chart series."""
         cutoff = datetime.now(self.tz).date() - timedelta(days=self.HISTORY_DAYS)
         history: list[dict[str, Any]] = []
-        for day in sorted(totals):
+        for day, (liters, is_estimated) in self.daily_totals().items():
             if day <= cutoff:
                 continue
-            point: dict[str, Any] = {"date": day.isoformat(), "liters": round(totals[day], 1)}
-            if day in estimated:
+            point: dict[str, Any] = {"date": day.isoformat(), "liters": round(liters, 1)}
+            if is_estimated:
                 point["estimated"] = True
             history.append(point)
         return history

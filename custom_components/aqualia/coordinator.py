@@ -29,7 +29,9 @@ from .const import (
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
     INVOICE_FETCH_INTERVAL,
+    MAX_DAYS_BACK,
 )
+from .statistics import async_update_statistics
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,18 +94,10 @@ class AqualiaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def _async_update_data(self) -> dict[str, Any]:
-        data = self.entry.data
+        tz = resolve_timezone(self.hass)
         try:
-            consumption = await self.hass.async_add_executor_job(
-                partial(
-                    self.client.fetch_metrics,
-                    days_back=get_option(self.entry, CONF_DAYS_BACK, DEFAULT_DAYS_BACK),
-                    cac_code=data[CONF_CAC_CODE],
-                    contract_code=data[CONF_CONTRACT_CODE],
-                    installation_code=data[CONF_INSTALLATION_CODE],
-                    contract_number=data[CONF_CONTRACT_NUMBER],
-                    tz=resolve_timezone(self.hass),
-                )
+            consumption = await self._fetch_metrics(
+                get_option(self.entry, CONF_DAYS_BACK, DEFAULT_DAYS_BACK), tz
             )
             self.last_error = None
             self.last_success_time = datetime.now(UTC)
@@ -116,10 +110,41 @@ class AqualiaDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.last_error = str(err)
             raise UpdateFailed(f"Error actualizando Aqualia: {err}") from err
 
+        await self._update_statistics(consumption.get("readings") or [], tz)
+
         if self._should_fetch_invoices():
             await self._refresh_invoice_cache(consumption.get("avg_daily_30d"))
 
         return {**consumption, **self._cached_invoice_data}
+
+    async def _fetch_metrics(self, days_back: int, tz: tzinfo) -> dict[str, Any]:
+        data = self.entry.data
+        return await self.hass.async_add_executor_job(
+            partial(
+                self.client.fetch_metrics,
+                days_back=days_back,
+                cac_code=data[CONF_CAC_CODE],
+                contract_code=data[CONF_CONTRACT_CODE],
+                installation_code=data[CONF_INSTALLATION_CODE],
+                contract_number=data[CONF_CONTRACT_NUMBER],
+                tz=tz,
+            )
+        )
+
+    async def _update_statistics(self, readings: list[dict[str, Any]], tz: tzinfo) -> None:
+        """Feed the dated statistic; a failure here never fails the update."""
+
+        async def backfill() -> list[dict[str, Any]] | None:
+            try:
+                return (await self._fetch_metrics(MAX_DAYS_BACK, tz)).get("readings")
+            except Exception as err:  # noqa: BLE001 - fall back to the regular window
+                _LOGGER.debug("Aqualia: sin histórico largo para estadísticas: %s", err)
+                return None
+
+        try:
+            await async_update_statistics(self.hass, self.entry, readings, tz, backfill)
+        except Exception as err:  # noqa: BLE001 - statistics are best effort
+            _LOGGER.warning("No se pudieron importar las estadísticas de Aqualia: %s", err)
 
     def _should_fetch_invoices(self) -> bool:
         if self._last_invoice_fetch is None:

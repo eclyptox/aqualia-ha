@@ -14,6 +14,7 @@ from homeassistant.core import HomeAssistant
 from .api import AqualiaClient
 from .const import CARD_URL, CONF_NIF, DOMAIN, PLATFORMS, VERSION
 from .coordinator import AqualiaDataUpdateCoordinator
+from .statistics import async_clear_statistics
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,3 +78,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         coordinator = hass.data[DOMAIN].pop(entry.entry_id)
         await hass.async_add_executor_job(coordinator.client.close)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete the dated statistic with the entry: a re-added contract gets a new id."""
+
+    await async_clear_statistics(hass, entry)

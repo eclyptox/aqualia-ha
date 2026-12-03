@@ -1,6 +1,7 @@
 {
   "domain": "aqualia",
   "name": "Aqualia",
+  "after_dependencies": ["recorder"],
   "codeowners": ["@eclyptox"],
   "config_flow": true,
   "dependencies": ["frontend", "http"],
