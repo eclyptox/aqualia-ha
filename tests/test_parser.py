@@ -328,3 +328,70 @@ class TestOrdering:
         metrics = ConsumptionParser(readings).parse()
         # After sorting: days 4, 2, 1 → last gap = 1
         assert metrics["reading_gap_days"] == 1
+
+
+# ── placeholder readings (no meter read that day) ───────────────────────────
+
+class TestPlaceholderReadings:
+    """Aqualia fills days it has no meter read for with value 0 and index 0.
+
+    Seen on 2026-12-14..16: 200 L on the 13th, three 0/0 entries, then 805 L
+    on the 17th covering all four days.  Treated as real readings they made
+    the gap 1 day and raised a 354 % "leak" alert.
+    """
+
+    def _december(self) -> list[dict[str, Any]]:
+        now = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        return [
+            make_reading(now - timedelta(days=5), 200.0, 531959.0),
+            make_reading(now - timedelta(days=4), 0, 0),
+            make_reading(now - timedelta(days=3), 0, 0),
+            make_reading(now - timedelta(days=2), 0, 0),
+            make_reading(now - timedelta(days=1), 805.0, 532764.0),
+        ]
+
+    def test_gap_spans_the_placeholders(self):
+        metrics = ConsumptionParser(self._december()).parse()
+        assert metrics["reading_gap_days"] == 4
+        assert metrics["daily_normalized"] == pytest.approx(805.0 / 4)
+
+    def test_batched_reading_spread_over_placeholder_days(self):
+        totals = ConsumptionParser(self._december()).daily_totals()
+        today = datetime.now(UTC).date()
+        for days_ago in (1, 2, 3, 4):
+            liters, estimated = totals[today - timedelta(days=days_ago)]
+            assert liters == pytest.approx(805.0 / 4)
+            assert estimated
+
+    def test_average_weighs_the_placeholder_days_once(self):
+        # (200 + 805) L over 5 days, not over 5 + 3 placeholder days.
+        metrics = ConsumptionParser(self._december()).parse()
+        assert metrics["avg_daily_30d"] == pytest.approx(1005.0 / 5)
+
+    def test_trailing_placeholder_keeps_last_real_reading(self):
+        now = datetime.now(UTC)
+        readings = [
+            make_reading(now - timedelta(days=2), 150.0, 1150.0),
+            make_reading(now - timedelta(days=1), 0, 0),
+        ]
+        metrics = ConsumptionParser(readings).parse()
+        assert metrics["last_value"] == pytest.approx(150.0)
+        assert metrics["reading_index"] == pytest.approx(1150.0)
+
+    def test_real_zero_day_is_kept(self):
+        # No water used: value 0 but the meter index is still reported.
+        now = datetime.now(UTC)
+        readings = [
+            make_reading(now - timedelta(days=2), 150.0, 1150.0),
+            make_reading(now - timedelta(days=1), 0, 1150.0),
+        ]
+        metrics = ConsumptionParser(readings).parse()
+        assert metrics["last_value"] == 0
+        assert metrics["reading_gap_days"] == 1
+
+    def test_value_without_index_is_kept(self):
+        # Contracts that never report an index must keep their readings.
+        now = datetime.now(UTC)
+        readings = [{"DateTimeConsumptionCurve": now.isoformat(), "ConsumptionValue": 90.0}]
+        metrics = ConsumptionParser(readings).parse()
+        assert metrics["last_value"] == pytest.approx(90.0)

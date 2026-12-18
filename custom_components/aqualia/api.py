@@ -474,6 +474,11 @@ class ConsumptionParser:
     Readings whose date is missing or unparseable are dropped with a warning
     rather than raising: a single malformed entry must not freeze every sensor.
 
+    Days without a meter read come as placeholders with ``ConsumptionValue``
+    *and* ``ReadingIndex`` 0; the next real reading carries their litres.
+    They are dropped so that reading counts as batched (gap > 1) instead of
+    as a one-day spike.  A real zero-consumption day keeps its index.
+
     ``tz`` is the Home Assistant timezone, used for the calendar-bound metrics
     (today / this month).  Defaults to UTC, which is only correct for users
     actually running in UTC.
@@ -502,10 +507,20 @@ class ConsumptionParser:
                     item.get(self._DATE),
                 )
                 continue
+            if self._is_placeholder(item):
+                _LOGGER.debug("Ignorando día sin lectura de Aqualia: %s", parsed)
+                continue
             pairs.append((parsed, item))
         pairs.sort(key=lambda pair: pair[0])
         self._dates: list[datetime] = [date for date, _ in pairs]
         self.readings: list[dict[str, Any]] = [reading for _, reading in pairs]
+
+    @classmethod
+    def _is_placeholder(cls, item: dict[str, Any]) -> bool:
+        """True for a day Aqualia has no meter read for (value 0, index 0)."""
+        return not _to_float(item.get(cls._VALUE)) and _to_float(
+            item.get(cls._INDEX), None
+        ) == 0
 
     def parse(self) -> dict[str, Any]:
         if not self.readings:
