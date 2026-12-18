@@ -93,6 +93,12 @@ debe normalizar igual. `avg_daily_30d` pondera por días cubiertos (litros total
 hay lecturas en la ventana; `ratio_vs_avg` también. `daily_history` reparte cada lectura agrupada entre
 sus días y los marca `estimated`.
 
+Los días sin lectura del contador no siempre faltan: a veces Aqualia los manda como **relleno** con
+`ConsumptionValue` 0 **y** `ReadingIndex` 0, y la lectura siguiente trae los litros de todos (14-16 dic
+2026: tres 0/0 y luego 805 L, que daban un falso aviso de fuga del 354 %). `ConsumptionParser` los
+descarta para que esa lectura cuente como agrupada. Un día de consumo cero de verdad repite el índice
+anterior y se conserva; una lectura con litros y sin índice también.
+
 ### Opciones: `entry.options` gana, `entry.data` es el respaldo
 
 `poll_interval_minutes` y `days_back` se leen siempre con `coordinator.get_option()`, que consulta

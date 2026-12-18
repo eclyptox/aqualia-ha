@@ -38,6 +38,10 @@ class TestTodayConsumption:
 
     def test_same_reading_is_missed_under_utc_boundaries(self):
         """Documents the old behaviour that the tz parameter fixes."""
+        if datetime.now(UTC).date() != datetime.now(MADRID).date():
+            # Between local and UTC midnight the UTC "today" is the reading's
+            # UTC day, so it would be counted: nothing to show then.
+            pytest.skip("local and UTC dates differ right now")
         reading = _reading(_just_after_local_midnight(datetime.now(MADRID)), 75.0)
         assert ConsumptionParser([reading], tz=UTC).parse()["today_consumption"] == pytest.approx(0.0)
 
