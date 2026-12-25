@@ -394,6 +394,13 @@ class TestInvoiceSensorDescriptions:
         from aqualia.sensor import SensorStateClass
         assert desc.state_class == SensorStateClass.MEASUREMENT
 
+    def test_monetary_sensors_never_use_measurement(self):
+        # HA solo admite None o TOTAL con device_class monetary
+        from aqualia.sensor import SensorDeviceClass, SensorStateClass
+        for desc in SENSORS + INVOICE_SENSORS:
+            if desc.device_class == SensorDeviceClass.MONETARY:
+                assert desc.state_class != SensorStateClass.MEASUREMENT, desc.key
+
     def test_invoice_amount_has_monetary_device_class(self):
         desc = next(d for d in INVOICE_SENSORS if d.key == "latest_invoice_amount")
         from aqualia.sensor import SensorDeviceClass
